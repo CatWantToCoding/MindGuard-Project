@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>MindGuard Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { background: #1a1a1a; color: white; font-family: sans-serif; text-align: center; padding: 20px; }
+        h1 { color: #00fbff; }
+        .chart-container { width: 80%; margin: 0 auto; background: #222; padding: 20px; border-radius: 10px; }
+    </style>
+</head>
+<body>
+    <h1>MINDGUARD DASHBOARD</h1>
+    <h2>Status: <span id="status-text" style="color:#0f0">SAFE</span></h2>
+    
+    <div class="chart-container">
+        <canvas id="myChart"></canvas>
+    </div>
+
+    <script>
+        // --- 🔴 แก้ไขตรงนี้: ต้องตรงกับ sensor.html เป๊ะๆ ---
+        const PROJECT_NAME = "mindguard-demo-999"; 
+
+        const ctx = document.getElementById('myChart').getContext('2d');
+        const chart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [{
+                    label: 'Noise Level',
+                    data: [],
+                    borderColor: '#ff3333',
+                    borderWidth: 2,
+                    tension: 0.1
+                }]
+            },
+            options: { scales: { y: { beginAtZero: true, max: 100 } } }
+        });
+
+        setInterval(async () => {
+            try {
+                const res = await fetch(`https://dweet.io/get/latest/dweet/for/${PROJECT_NAME}`);
+                const json = await res.json();
+                
+                if(json.with.length > 0) {
+                    const data = json.with[0].content;
+                    const time = new Date(json.with[0].created);
+                    
+                    // ถ้าข้อมูลมาใหม่ใน 3 วินาที แสดงว่าเสียงดัง
+                    if ((new Date() - time) < 3000) {
+                        document.getElementById('status-text').innerText = "NOISE DETECTED!";
+                        document.getElementById('status-text').style.color = "red";
+                        addData(data.conf);
+                    } else {
+                        document.getElementById('status-text').innerText = "SAFE";
+                        document.getElementById('status-text').style.color = "#0f0";
+                        addData(0);
+                    }
+                }
+            } catch(e) {}
+        }, 1000);
+
+        function addData(value) {
+            const now = new Date().toLocaleTimeString();
+            if(chart.data.labels.length > 20) {
+                chart.data.labels.shift();
+                chart.data.datasets[0].data.shift();
+            }
+            chart.data.labels.push(now);
+            chart.data.datasets[0].data.push(value);
+            chart.update();
+        }
+    </script>
+</body>
+</html>
