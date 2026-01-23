@@ -42,7 +42,7 @@
 
         // ตั้งค่า MQTT (เปลี่ยนชื่อ Topic ให้ไม่ซ้ำคนอื่น เช่น mindguard/ชื่อคุณ/data)
         const mqttTopic = "mindguard/sensor/data@25466";
-        const mqttBroker = "wss://broker.hivemq.com:8000/mqtt"; // ใช้ WebSocket Port
+        const mqttBroker = "wss://broker.emqx.io:8084/mqtt"; // ใช้ WebSocket Port
 
         let recognizer, client;
 
