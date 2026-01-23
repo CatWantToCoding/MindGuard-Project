@@ -1,106 +1,132 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="th">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>MindGuard Sensor (Volume Mode)</title>
+    <title>MindGuard AI Sensor</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/speech-commands@0.4.0/dist/speech-commands.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/4.3.7/mqtt.min.js"></script>
+
     <style>
-        body { background: #000; color: #0f0; font-family: monospace; text-align: center; display: flex; flex-direction: column; justify-content: center; height: 100vh; margin: 0; }
-        .status { font-size: 2em; border: 2px solid #333; padding: 20px; border-radius: 50%; width: 150px; height: 150px; margin: 20px auto; display: flex; align-items: center; justify-content: center; transition: 0.3s; }
-        .red { border-color: red; color: red; box-shadow: 0 0 30px red; background: rgba(255,0,0,0.1); }
-        .green { border-color: lime; color: lime; box-shadow: 0 0 30px lime; }
-        button { padding: 15px 30px; font-size: 1.2em; background: #222; color: white; border: 1px solid #555; cursor: pointer; border-radius: 10px; }
-        #v-meter { width: 80%; height: 10px; background: #333; margin: 10px auto; border-radius: 5px; overflow: hidden; }
-        #v-fill { width: 0%; height: 100%; background: lime; transition: 0.1s; }
+        body { font-family: sans-serif; background-color: #1a1a1a; color: white; text-align: center; padding: 20px; }
+        .btn-start { background: #00ff88; color: black; border: none; padding: 15px 30px; font-size: 20px; border-radius: 50px; cursor: pointer; margin-top: 20px; font-weight: bold; }
+        .status-box { margin-top: 20px; padding: 20px; border: 1px solid #333; border-radius: 10px; background: #222; }
+        #result-text { font-size: 28px; font-weight: bold; color: #00ff88; }
+        #prob-meter { width: 100%; height: 20px; background: #333; margin-top: 10px; border-radius: 10px; overflow: hidden; }
+        #prob-fill { height: 100%; background: #00ff88; width: 0%; transition: width 0.2s; }
     </style>
 </head>
 <body>
-    <h1>MOBILE SENSOR</h1>
-    <div id="v-meter"><div id="v-fill"></div></div>
-    <div id="status-box" class="status green">SAFE</div>
-    <div id="log">Standby...</div>
-    <br>
-    <button onclick="startSensing()" id="btn">START SENSING</button>
+
+    <h1>🎙️ MindGuard Sensor</h1>
+    <p>AI Audio Classifier + MQTT</p>
+
+    <button class="btn-start" onclick="init()" id="startBtn">กดเพื่อเริ่มระบบ</button>
+
+    <div class="status-box" id="displayArea" style="display:none;">
+        <div>สถานะการเชื่อมต่อ: <span id="mqtt-status" style="color:yellow">Connecting...</span></div>
+        <hr style="border-color: #444;">
+        <div style="margin-bottom: 10px;">AI ตรวจพบเสียง:</div>
+        <div id="result-text">-</div>
+        <div id="prob-meter"><div id="prob-fill"></div></div>
+        <div id="prob-text" style="font-size: 12px; margin-top: 5px;">Confidence: 0%</div>
+    </div>
 
     <script>
-        // --- 🔴 ตั้งค่าตรงนี้ ---
-        const PROJECT_NAME = "mindguard-demo-999"; 
-        const THRESHOLD = 30; // ความดังระดับไหนถึงจะเตือน (ลองปรับ 20-50)
+        // ==========================================
+        // 1. ตั้งค่า Link Model ของคุณตรงนี้
+        // ==========================================
+        const URL = "https://teachablemachine.withgoogle.com/models/to5068i-1/"; 
+        // (อย่าลืมเครื่องหมาย / ปิดท้าย)
 
-        let audioContext;
-        let analyser;
-        let microphone;
-        let javascriptNode;
+        // ตั้งค่า MQTT (เปลี่ยนชื่อ Topic ให้ไม่ซ้ำคนอื่น เช่น mindguard/ชื่อคุณ/data)
+        const mqttTopic = "mindguard/sensor/data@25466";
+        const mqttBroker = "wss://broker.hivemq.com:8000/mqtt"; // ใช้ WebSocket Port
 
-        async function startSensing() {
-            try {
-                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                document.getElementById('btn').style.display = 'none';
-                document.getElementById('log').innerText = "Sensing Audio...";
+        let recognizer, client;
 
-                audioContext = new (window.AudioContext || window.webkitAudioContext)();
-                analyser = audioContext.createAnalyser();
-                microphone = audioContext.createMediaStreamSource(stream);
-                javascriptNode = audioContext.createScriptProcessor(2048, 1, 1);
+        async function init() {
+            document.getElementById('startBtn').style.display = 'none';
+            document.getElementById('displayArea').style.display = 'block';
 
-                analyser.smoothingTimeConstant = 0.8;
-                analyser.fftSize = 1024;
-
-                microphone.connect(analyser);
-                analyser.connect(javascriptNode);
-                javascriptNode.connect(audioContext.destination);
-
-                javascriptNode.onaudioprocess = function() {
-                    const array = new Uint8Array(analyser.frequencyBinCount);
-                    analyser.getByteFrequencyData(array);
-                    let values = 0;
-
-                    for (let i = 0; i < array.length; i++) {
-                        values += array[i];
-                    }
-
-                    const average = values / array.length;
-                    updateUI(Math.round(average));
-                };
-            } catch (err) {
-                alert("Please allow microphone access!");
-                console.error(err);
-            }
-        }
-
-        let lastSent = 0;
-        function updateUI(vol) {
-            const box = document.getElementById('status-box');
-            const fill = document.getElementById('v-fill');
+            // --- A. เชื่อมต่อ MQTT ---
+            client = mqtt.connect(mqttBroker);
             
-            fill.style.width = vol + "%";
+            client.on('connect', () => {
+                document.getElementById('mqtt-status').innerText = "ONLINE (Connected)";
+                document.getElementById('mqtt-status').style.color = "#00ff88";
+                startAI(); // พอต่อเน็ตได้ ค่อยเริ่ม AI
+            });
 
-            if (vol > THRESHOLD) {
-                box.innerText = "NOISE";
-                box.className = "status red";
-                fill.style.background = "red";
-                
-                // ส่งข้อมูล (หน่วงเวลา 2 วินาทีต่อการส่ง 1 ครั้ง ไม่ให้ระบบค้าง)
-                const now = Date.now();
-                if (now - lastSent > 2000) {
-                    sendSignal(vol);
-                    lastSent = now;
-                }
-            } else {
-                box.innerText = "SAFE";
-                box.className = "status green";
-                fill.style.background = "lime";
-            }
+            client.on('error', (err) => {
+                document.getElementById('mqtt-status').innerText = "ERROR";
+                document.getElementById('mqtt-status').style.color = "red";
+                console.error(err);
+            });
         }
 
-        async function sendSignal(vol) {
-            try {
-                await fetch(`https://dweet.io/dweet/for/${PROJECT_NAME}?status=NOISE&volume=${vol}`);
-                document.getElementById('log').innerText = "Signal Sent! 🚀";
-                setTimeout(() => { document.getElementById('log').innerText = "Sensing Audio..."; }, 1000);
-            } catch(e) {
-                console.log("Send failed");
-            }
+        async function startAI() {
+            // --- B. โหลด Model AI ---
+            const checkpointURL = URL + "model.json";
+            const metadataURL = URL + "metadata.json";
+
+            recognizer = speechCommands.create("BROWSER_FFT", undefined, checkpointURL, metadataURL);
+            await recognizer.ensureModelLoaded();
+
+            // --- C. ฟังเสียงและวิเคราะห์ ---
+            recognizer.listen(result => {
+                const labels = recognizer.wordLabels();
+                
+                // หาค่าที่ AI มั่นใจที่สุด
+                let highestScore = 0;
+                let className = "";
+                
+                for (let i = 0; i < labels.length; i++) {
+                    if (result.scores[i] > highestScore) {
+                        highestScore = result.scores[i];
+                        className = labels[i];
+                    }
+                }
+
+                // แปลงความมั่นใจเป็น %
+                let confidence = Math.round(highestScore * 100);
+                
+                // Logic ตัดสินใจ (ถ้าไม่ใช่ Background ให้ถือว่าเป็นอันตราย/เสียงคน)
+                let isDanger = (className !== "Background Noise" && className !== "Background"); 
+
+                // --- D. อัปเดตหน้าจอมือถือ ---
+                const resultText = document.getElementById('result-text');
+                const fill = document.getElementById('prob-fill');
+                
+                resultText.innerText = className;
+                document.getElementById('prob-text').innerText = `Confidence: ${confidence}%`;
+                fill.style.width = confidence + "%";
+
+                if (isDanger) {
+                    resultText.style.color = "#ff4444"; // สีแดง
+                    fill.style.background = "#ff4444";
+                } else {
+                    resultText.style.color = "#00ff88"; // สีเขียว
+                    fill.style.background = "#00ff88";
+                }
+
+                // --- E. ส่งข้อมูลขึ้น Cloud (MQTT Publish) ---
+                const payload = JSON.stringify({
+                    type: className,     // ชื่อประเภทเสียง
+                    conf: confidence,    // ความมั่นใจ %
+                    danger: isDanger,    // อันตรายไหม (True/False)
+                    ts: new Date().getTime() // เวลา
+                });
+
+                client.publish(mqttTopic, payload);
+
+            }, {
+                includeSpectrogram: false,
+                probabilityThreshold: 0.75,
+                invokeCallbackOnNoiseAndUnknown: true,
+                overlapFactor: 0.50 
+            });
         }
     </script>
 </body>

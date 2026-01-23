@@ -1,75 +1,133 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="th">
 <head>
     <meta charset="UTF-8">
     <title>MindGuard Dashboard</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/4.3.7/mqtt.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
-        body { background: #1a1a1a; color: white; font-family: sans-serif; text-align: center; padding: 20px; }
-        h1 { color: #00fbff; }
-        .chart-container { width: 80%; margin: 0 auto; background: #222; padding: 20px; border-radius: 10px; }
+        body { background-color: #0d1117; color: #c9d1d9; font-family: 'Segoe UI', sans-serif; display: flex; height: 100vh; margin: 0; }
+        
+        /* Sidebar ฝั่งซ้าย */
+        .sidebar { width: 30%; background: #161b22; padding: 20px; border-right: 1px solid #30363d; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+        
+        /* Main ฝั่งขวา */
+        .main { width: 70%; padding: 20px; display: flex; flex-direction: column; }
+
+        .status-card { text-align: center; margin-bottom: 20px; }
+        .big-text { font-size: 48px; font-weight: bold; margin: 10px 0; }
+        .label { font-size: 14px; color: #8b949e; text-transform: uppercase; letter-spacing: 1px; }
+
+        /* ไฟสถานะ */
+        .indicator { width: 100px; height: 100px; border-radius: 50%; background: #238636; margin: 0 auto; box-shadow: 0 0 20px rgba(0,255,0,0.2); transition: 0.3s; }
+        .blink-red { background: #da3633; box-shadow: 0 0 30px rgba(255,0,0,0.8); animation: blinker 0.5s linear infinite; }
+        
+        @keyframes blinker { 50% { opacity: 0.5; } }
+
+        /* กราฟ */
+        .chart-container { background: #161b22; border-radius: 10px; padding: 15px; border: 1px solid #30363d; height: 300px; }
     </style>
 </head>
 <body>
-    <h1>MINDGUARD DASHBOARD</h1>
-    <h2>Status: <span id="status-text" style="color:#0f0">SAFE</span></h2>
-    
-    <div class="chart-container">
-        <canvas id="myChart"></canvas>
+
+    <div class="sidebar">
+        <div class="indicator" id="status-light"></div>
+        <div class="status-card">
+            <div class="label">DETECTED SOUND</div>
+            <div class="big-text" id="sound-type">...</div>
+        </div>
+        <div class="status-card">
+            <div class="label">CONFIDENCE</div>
+            <div class="big-text" id="conf-val">0%</div>
+        </div>
+        <div style="font-size: 12px; color: #555;">MQTT: <span id="conn-status">Waiting...</span></div>
+    </div>
+
+    <div class="main">
+        <h2 style="margin-top:0;">Real-time Analysis</h2>
+        <div class="chart-container">
+            <canvas id="myChart"></canvas>
+        </div>
+        
+        <h3 style="margin-top: 20px;">Event Logs</h3>
+        <div id="log-area" style="overflow-y: auto; height: 150px; font-family: monospace; font-size: 12px; color: #8b949e;">
+            -- Waiting for data --
+        </div>
     </div>
 
     <script>
-        // --- 🔴 แก้ไขตรงนี้: ต้องตรงกับ sensor.html เป๊ะๆ ---
-        const PROJECT_NAME = "mindguard-demo-999"; 
+        // ตั้งค่า MQTT (ต้องตรงกับ sensor.html)
+        const mqttTopic = "mindguard/sensor/data@25466";
+        const mqttBroker = "wss://broker.hivemq.com:8000/mqtt";
 
+        // ตั้งค่ากราฟ
         const ctx = document.getElementById('myChart').getContext('2d');
         const chart = new Chart(ctx, {
             type: 'line',
             data: {
                 labels: [],
                 datasets: [{
-                    label: 'Noise Level',
+                    label: 'Confidence Level',
                     data: [],
-                    borderColor: '#ff3333',
-                    borderWidth: 2,
-                    tension: 0.1
+                    borderColor: '#58a6ff',
+                    backgroundColor: 'rgba(88, 166, 255, 0.1)',
+                    fill: true,
+                    tension: 0.4
                 }]
             },
-            options: { scales: { y: { beginAtZero: true, max: 100 } } }
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: { y: { beginAtZero: true, max: 100 }, x: { display: false } },
+                animation: { duration: 0 } // ปิด Animation เพื่อความลื่นไหล
+            }
         });
 
-        setInterval(async () => {
-            try {
-                const res = await fetch(`https://dweet.io/get/latest/dweet/for/${PROJECT_NAME}`);
-                const json = await res.json();
-                
-                if(json.with.length > 0) {
-                    const data = json.with[0].content;
-                    const time = new Date(json.with[0].created);
-                    
-                    // ถ้าข้อมูลมาใหม่ใน 3 วินาที แสดงว่าเสียงดัง
-                    if ((new Date() - time) < 3000) {
-                        document.getElementById('status-text').innerText = "NOISE DETECTED!";
-                        document.getElementById('status-text').style.color = "red";
-                        addData(data.conf);
-                    } else {
-                        document.getElementById('status-text').innerText = "SAFE";
-                        document.getElementById('status-text').style.color = "#0f0";
-                        addData(0);
-                    }
-                }
-            } catch(e) {}
-        }, 1000);
+        // เชื่อมต่อ MQTT
+        const client = mqtt.connect(mqttBroker);
 
-        function addData(value) {
-            const now = new Date().toLocaleTimeString();
-            if(chart.data.labels.length > 20) {
+        client.on('connect', () => {
+            document.getElementById('conn-status').innerText = "Connected";
+            client.subscribe(mqttTopic);
+        });
+
+        client.on('message', (topic, message) => {
+            try {
+                const data = JSON.parse(message.toString());
+                updateDashboard(data);
+            } catch (e) { console.error("Data Error", e); }
+        });
+
+        function updateDashboard(data) {
+            // 1. อัปเดตตัวเลขและข้อความ
+            document.getElementById('sound-type').innerText = data.type;
+            document.getElementById('conf-val').innerText = data.conf + "%";
+
+            // 2. เปลี่ยนสีไฟสถานะ
+            const light = document.getElementById('status-light');
+            if (data.danger) {
+                light.classList.add('blink-red');
+                document.getElementById('sound-type').style.color = "#da3633";
+            } else {
+                light.classList.remove('blink-red');
+                document.getElementById('sound-type').style.color = "#c9d1d9";
+            }
+
+            // 3. อัปเดตกราฟ
+            if (chart.data.labels.length > 50) { // เก็บแค่ 50 ค่าล่าสุด
                 chart.data.labels.shift();
                 chart.data.datasets[0].data.shift();
             }
-            chart.data.labels.push(now);
-            chart.data.datasets[0].data.push(value);
+            chart.data.labels.push(new Date().toLocaleTimeString());
+            chart.data.datasets[0].data.push(data.conf);
             chart.update();
+
+            // 4. บันทึก Log ถ้าเป็นอันตราย
+            if (data.danger) {
+                const logArea = document.getElementById('log-area');
+                const logMsg = `<div>[${new Date().toLocaleTimeString()}] ⚠️ ALERT: Found ${data.type} (${data.conf}%)</div>`;
+                logArea.innerHTML = logMsg + logArea.innerHTML;
+            }
         }
     </script>
 </body>
